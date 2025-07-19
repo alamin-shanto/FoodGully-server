@@ -60,8 +60,8 @@ async function run() {
   try {
     await client.connect();
     const db = client.db("FoodGully");
-    const Foods = db.collection("Foods");
-    const events = db.collection("collection");
+    const foodCollection = db.collection("Foods");
+    const requestCollection = db.collection("RequestFoods");
     console.log("Connected to MongoDB");
   } catch (error) {
     console.error("Error connecting to MongoDB:", error);
