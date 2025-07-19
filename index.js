@@ -1,19 +1,17 @@
 const express = require("express");
 const cors = require("cors");
-
-const {
-  MongoClient,
-  ServerApiVersion,
-  ObjectId,
-  ChangeStream,
-} = require("mongodb");
-
+const jwt = require("jsonwebtoken");
 const dotenv = require("dotenv");
 dotenv.config();
 
-var admin = require("firebase-admin");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 
-var serviceAccount = require("./admin-key.json");
+const admin = require("firebase-admin");
+
+const decoded = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8"
+);
+const serviceAccount = JSON.parse(decoded);
 
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
@@ -34,8 +32,7 @@ const client = new MongoClient(process.env.MONGODB_URI, {
   },
 });
 
-// middleware/auth.js
-
+// Firebase Token Verification Middleware
 const verifyFirebaseToken = async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
@@ -47,13 +44,24 @@ const verifyFirebaseToken = async (req, res, next) => {
 
   try {
     const decodedToken = await admin.auth().verifyIdToken(idToken);
-    req.firebaseUser = decodedToken; // You can access user info like uid, email, etc.
+    req.firebaseUser = decodedToken;
     next();
   } catch (error) {
-    return res
-      .status(401)
-      .json({ message: "Unauthorized: Invalid token from catch" });
+    return res.status(401).json({ message: "Unauthorized: Invalid token" });
   }
+};
+
+// JWT Middleware
+const verifyJWT = (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader) return res.status(401).send("Unauthorized");
+
+  const token = authHeader.split(" ")[1];
+  jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+    if (err) return res.status(403).send("Forbidden");
+    req.decoded = decoded;
+    next();
+  });
 };
 
 let requestCollection;
@@ -62,13 +70,20 @@ let foodCollection;
 async function run() {
   try {
     await client.connect();
-    const db = client.db("FoodGully");
+    const db = client.db("Foodgully");
     foodCollection = db.collection("Foods");
     requestCollection = db.collection("RequestFoods");
     console.log("Connected to MongoDB");
 
+    // JWT Token Endpoint
+    app.post("/jwt", (req, res) => {
+      const user = req.body; // expects { email }
+      const token = jwt.sign(user, process.env.JWT_SECRET, { expiresIn: "1h" });
+      res.send({ token });
+    });
+
     // Add food (private)
-    app.post("/foods", verifyFirebaseToken, async (req, res) => {
+    app.post("/foods", verifyJWT, async (req, res) => {
       const food = req.body;
       food.status = "available";
       const result = await foodCollection.insertOne(food);
@@ -98,7 +113,7 @@ async function run() {
     });
 
     // Update food (private)
-    app.patch("/foods/:id", verifyFirebaseToken, async (req, res) => {
+    app.patch("/foods/:id", verifyJWT, async (req, res) => {
       const id = req.params.id;
       const updatedData = req.body;
       const result = await foodCollection.updateOne(
@@ -109,14 +124,24 @@ async function run() {
     });
 
     // Delete food (private)
-    app.delete("/foods/:id", verifyFirebaseToken, async (req, res) => {
+    app.delete("/foods/:id", verifyJWT, async (req, res) => {
       const id = req.params.id;
+      const food = await foodCollection.findOne({ _id: new ObjectId(id) });
+
+      if (!food) {
+        return res.status(404).send({ message: "Food not found" });
+      }
+
+      if (!food.deletable) {
+        return res.status(403).send({ message: "This food cannot be deleted" });
+      }
+
       const result = await foodCollection.deleteOne({ _id: new ObjectId(id) });
       res.send(result);
     });
 
     // Request food (private)
-    app.post("/requests", verifyFirebaseToken, async (req, res) => {
+    app.post("/requests", verifyJWT, async (req, res) => {
       const request = req.body;
       const foodId = request.foodId;
 
@@ -130,8 +155,8 @@ async function run() {
     });
 
     // My requests (private)
-    app.get("/my-requests", verifyFirebaseToken, async (req, res) => {
-      const email = req.firebaseUser.email;
+    app.get("/my-requests", verifyJWT, async (req, res) => {
+      const email = req.decoded.email;
       const requests = await requestCollection
         .find({ requesterEmail: email })
         .toArray();
@@ -139,17 +164,18 @@ async function run() {
     });
 
     // Manage my foods (private)
-    app.get("/my-foods", verifyFirebaseToken, async (req, res) => {
-      const email = req.firebaseUser.email;
+    app.get("/my-foods", verifyJWT, async (req, res) => {
+      const email = req.decoded.email;
       const foods = await foodCollection.find({ donorEmail: email }).toArray();
       res.send(foods);
     });
-    app.get("/secure", verifyFirebaseToken, async (req, res) => {
-      res.send(`Welcome ${req.firebaseUser.email}, your token is valid.`);
+
+    // Test JWT-secure route
+    app.get("/secure", verifyJWT, async (req, res) => {
+      res.send(`Welcome ${req.decoded.email}, your JWT is valid.`);
     });
   } catch (error) {
     console.error("Error connecting to MongoDB:", error);
-  } finally {
   }
 }
 
