@@ -56,90 +56,105 @@ const verifyFirebaseToken = async (req, res, next) => {
   }
 };
 
+let requestCollection;
+let foodCollection;
+
 async function run() {
   try {
     await client.connect();
     const db = client.db("FoodGully");
-    const foodCollection = db.collection("Foods");
-    const requestCollection = db.collection("RequestFoods");
+    foodCollection = db.collection("Foods");
+    requestCollection = db.collection("RequestFoods");
     console.log("Connected to MongoDB");
+
+    // Add food (private)
+    app.post("/foods", verifyFirebaseToken, async (req, res) => {
+      const food = req.body;
+      food.status = "available";
+      const result = await foodCollection.insertOne(food);
+      res.send(result);
+    });
+
+    // Get all available foods (with optional sort/search)
+    app.get("/foods", async (req, res) => {
+      const sort = req.query.sort || "asc";
+      const search = req.query.search || "";
+      const query = {
+        status: "available",
+        name: { $regex: search, $options: "i" },
+      };
+      const cursor = foodCollection
+        .find(query)
+        .sort({ expireDate: sort === "asc" ? 1 : -1 });
+      const foods = await cursor.toArray();
+      res.send(foods);
+    });
+
+    // Get single food by id
+    app.get("/foods/:id", async (req, res) => {
+      const id = req.params.id;
+      const food = await foodCollection.findOne({ _id: new ObjectId(id) });
+      res.send(food);
+    });
+
+    // Update food (private)
+    app.patch("/foods/:id", verifyFirebaseToken, async (req, res) => {
+      const id = req.params.id;
+      const updatedData = req.body;
+      const result = await foodCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updatedData }
+      );
+      res.send(result);
+    });
+
+    // Delete food (private)
+    app.delete("/foods/:id", verifyFirebaseToken, async (req, res) => {
+      const id = req.params.id;
+      const result = await foodCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
+    });
+
+    // Request food (private)
+    app.post("/requests", verifyFirebaseToken, async (req, res) => {
+      const request = req.body;
+      const foodId = request.foodId;
+
+      await foodCollection.updateOne(
+        { _id: new ObjectId(foodId) },
+        { $set: { status: "requested" } }
+      );
+
+      const result = await requestCollection.insertOne(request);
+      res.send(result);
+    });
+
+    // My requests (private)
+    app.get("/my-requests", verifyFirebaseToken, async (req, res) => {
+      const email = req.firebaseUser.email;
+      const requests = await requestCollection
+        .find({ requesterEmail: email })
+        .toArray();
+      res.send(requests);
+    });
+
+    // Manage my foods (private)
+    app.get("/my-foods", verifyFirebaseToken, async (req, res) => {
+      const email = req.firebaseUser.email;
+      const foods = await foodCollection.find({ donorEmail: email }).toArray();
+      res.send(foods);
+    });
+    app.get("/secure", verifyFirebaseToken, async (req, res) => {
+      res.send(`Welcome ${req.firebaseUser.email}, your token is valid.`);
+    });
   } catch (error) {
     console.error("Error connecting to MongoDB:", error);
   } finally {
   }
 }
 
-run().catch(console.dir);
-
-app.get("/", verifyFirebaseToken, async (req, res) => {});
-
 app.listen(PORT, () => {
   console.log(`server is running on port ${PORT}`);
 });
 
-// Test route
-app.get("/", (req, res) => {
-  res.send("Food Sharing Server Running");
-});
-
-// Add food (private)
-app.post("/foods", verifyFirebaseToken, async (req, res) => {
-  const food = req.body;
-  food.status = "available";
-  const result = await foodCollection.insertOne(food);
-  res.send(result);
-});
-
-// Get all available foods (with optional sort/search)
-app.get("/foods", async (req, res) => {
-  const sort = req.query.sort || "asc";
-  const search = req.query.search || "";
-  const query = {
-    status: "available",
-    name: { $regex: search, $options: "i" },
-  };
-  const cursor = foodCollection
-    .find(query)
-    .sort({ expireDate: sort === "asc" ? 1 : -1 });
-  const foods = await cursor.toArray();
-  res.send(foods);
-});
-
-// Get single food by id
-app.get("/foods/:id", async (req, res) => {
-  const id = req.params.id;
-  const food = await foodCollection.findOne({ _id: new ObjectId(id) });
-  res.send(food);
-});
-
-// Update food (private)
-app.patch("/foods/:id", verifyFirebaseToken, async (req, res) => {
-  const id = req.params.id;
-  const updatedData = req.body;
-  const result = await foodCollection.updateOne(
-    { _id: new ObjectId(id) },
-    { $set: updatedData }
-  );
-  res.send(result);
-});
-
-// Delete food (private)
-app.delete("/foods/:id", verifyFirebaseToken, async (req, res) => {
-  const id = req.params.id;
-  const result = await foodCollection.deleteOne({ _id: new ObjectId(id) });
-  res.send(result);
-});
-
-// Request food (private)
-app.post("/requests", verifyFirebaseToken, async (req, res) => {
-  const request = req.body;
-  const foodId = request.foodId;
-
-  await foodCollection.updateOne(
-    { _id: new ObjectId(foodId) },
-    { $set: { status: "requested" } }
-  );
-
-  const result = await requestCollection.insertOne(request);
-  res.send(result);
-});
+run().catch(console.dir);
