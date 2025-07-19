@@ -59,8 +59,12 @@ const verifyFirebaseToken = async (req, res, next) => {
 async function run() {
   try {
     await client.connect();
-    const db = client.db("db_name");
+    const db = client.db("FoodGully");
+    const Foods = db.collection("Foods");
     const events = db.collection("collection");
+    console.log("Connected to MongoDB");
+  } catch (error) {
+    console.error("Error connecting to MongoDB:", error);
   } finally {
   }
 }
