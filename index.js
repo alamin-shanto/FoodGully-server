@@ -133,7 +133,7 @@ app.get("/foods", async (req, res) => {
     const sort = req.query.sort || "asc";
     const search = req.query.search || "";
     const query = {
-      status: "available",
+      status: { $in: ["available", "requested"] },
       name: { $regex: search, $options: "i" },
     };
     const foods = await db
