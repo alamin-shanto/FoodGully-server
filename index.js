@@ -147,67 +147,45 @@ app.delete("/foods/:id", verifyJWT, async (req, res) => {
   res.send(result);
 });
 
-app.post("/my-requests", verifyJWT, async (req, res) => {
-  try {
-    const { db } = await connectToDB();
-    const {
-      foodId,
-      requesterEmail,
-      requesterName,
-      requesterPhoto,
-      additionalNotes,
-      requestDate,
-    } = req.body;
+app.post("/requests", verifyJWT, async (req, res) => {
+  const { db } = await connectToDB();
+  // Destructure only allowed fields
+  const { foodId, requesterName, requesterEmail, requesterPhoto, note } =
+    req.body;
 
-    // ✅ Fixed field check
-    if (!foodId || !requesterEmail || !requesterName || !requestDate) {
-      return res.status(400).send({ message: "Missing required fields" });
-    }
-
-    const food = await db
-      .collection("Foods")
-      .findOne({ _id: new ObjectId(foodId) });
-
-    if (!food) {
-      return res.status(404).send({ message: "Food not found" });
-    }
-
-    if (food.status !== "available") {
-      return res.status(400).send({ message: "Food is not available" });
-    }
-
-    await db
-      .collection("Foods")
-      .updateOne(
-        { _id: new ObjectId(foodId), status: "available" },
-        { $set: { status: "requested" } }
-      );
-
-    const requestDoc = {
-      foodId,
-      foodName: food.name || "",
-      foodImage: food.image || "",
-      quantity: Number(food.quantity) || 0,
-      donorName: food.donorName || "",
-      donorEmail: food.donorEmail || "",
-      pickupLocation: food.pickupLocation || "",
-      expireDate: new Date(food.expireDate),
-      requesterEmail,
-      requesterName,
-      requesterPhoto,
-      additionalNotes: additionalNotes || food.additionalNotes || "",
-      requestDate: new Date(requestDate),
-    };
-
-    const result = await db.collection("RequestFoods").insertOne(requestDoc);
-    res.send({ insertedId: result.insertedId });
-  } catch (err) {
-    console.error("Error in /requests:", err.message);
-    res.status(500).send({ message: "Internal server error" });
+  if (!foodId || !requesterEmail) {
+    return res.status(400).send({ message: "Missing required fields" });
   }
+
+  // Update food status only if currently available
+  const updateResult = await db
+    .collection("Foods")
+    .updateOne(
+      { _id: new ObjectId(foodId), status: "available" },
+      { $set: { status: "requested" } }
+    );
+
+  if (updateResult.modifiedCount === 0) {
+    return res
+      .status(400)
+      .send({ message: "Food not available or already requested" });
+  }
+
+  const requestDoc = {
+    foodId,
+    requesterName,
+    requesterEmail,
+    requesterPhoto: requesterPhoto || "",
+    note: note || "",
+    requestDate: new Date(),
+  };
+
+  const result = await db.collection("RequestFoods").insertOne(requestDoc);
+
+  res.send({ insertedId: result.insertedId });
 });
 
-app.delete("/my-requests/:id", verifyJWT, async (req, res) => {
+app.delete("/requests/:id", verifyJWT, async (req, res) => {
   const { db } = await connectToDB();
   const requestId = req.params.id;
 
@@ -232,7 +210,6 @@ app.delete("/my-requests/:id", verifyJWT, async (req, res) => {
 app.get("/my-requests", verifyJWT, async (req, res) => {
   const { db } = await connectToDB();
   const email = req.decoded.email;
-  console.log("Fetching requests for:", email);
   const requests = await db
     .collection("RequestFoods")
     .find({ requesterEmail: email })
